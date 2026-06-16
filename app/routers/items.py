@@ -1,92 +1,162 @@
-from fastapi import APIRouter, Depends, Query, HTTPException, status
-from sqlalchemy.orm import Session, joinedload
-from sqlalchemy import func
-from typing import List, Optional
-from uuid import UUID
 from decimal import Decimal
+from typing import Optional
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from sqlalchemy.orm import Session, joinedload
+
+from app import auth, models, schemas
 from app.database import get_db
-from app import models, schemas, auth
 
 router = APIRouter(prefix="/items", tags=["Catálogo / Marketplace"])
 
-@router.get("/search", response_model=List[schemas.ItemSearchResponse], summary="Buscar e filtrar itens do catálogo")
+
+@router.get(
+    "/search",
+    response_model=schemas.ItemSearchPageResponse,
+    summary="Buscar e filtrar itens do catálogo",
+)
 def search_items(
-    q: Optional[str] = Query(None, description="Busca por palavra-chave na descrição do item"),
+    q: Optional[str] = Query(
+        None, description="Busca por palavra-chave na descrição do item"
+    ),
     min_price: Optional[Decimal] = Query(None, description="Preço unitário mínimo"),
     max_price: Optional[Decimal] = Query(None, description="Preço unitário máximo"),
     marca: Optional[str] = Query(None, description="Filtrar por marca/modelo"),
-    fornecedor_id: Optional[UUID] = Query(None, description="Filtrar por ID do fornecedor"),
-    numero_ata: Optional[str] = Query(None, description="Filtrar por número da ATA original"),
-    sort: Optional[str] = Query("price_asc", description="Ordenação: 'price_asc' (menor preço) ou 'price_desc' (maior preço)"),
+    fornecedor_id: Optional[UUID] = Query(
+        None, description="Filtrar por ID do fornecedor"
+    ),
+    numero_ata: Optional[str] = Query(
+        None, description="Filtrar por número da ATA original"
+    ),
+    sort: Optional[str] = Query(
+        "price_asc",
+        description="Ordenação: 'price_asc' (menor preço) ou 'price_desc' (maior preço)",
+    ),
     skip: int = Query(0, ge=0),
-    limit: int = Query(100, ge=1),
+    limit: int = Query(20, ge=1, le=100, description="Itens por página"),
     db: Session = Depends(get_db),
-    current_user: models.Usuario = Depends(auth.get_current_user)
+    current_user: models.Usuario = Depends(auth.get_current_user),
 ):
     """
     Busca e filtra itens no catálogo da vitrine (Marketplace B2G).
 
-    Permite filtrar por palavra-chave na descrição, faixa de preço unitário, marca/modelo, fornecedor e número da ATA de origem.
-    Suporta paginação e ordenação por preço (crescente ou decrescente).
-    Retorna a lista de itens com seus respectivos saldos físicos disponíveis calculados em tempo real.
+    Retorna uma resposta paginada no formato Spring Page.
     """
-    # Base query joining ItemAta with its balance view
+    # Build base query for counting
+    count_query = db.query(models.ItemAta)
+
+    # Apply filters to count_query
+    if q:
+        count_query = count_query.filter(
+            models.ItemAta.descricao_especificacao.ilike(f"%{q}%")
+        )
+    if min_price is not None:
+        count_query = count_query.filter(models.ItemAta.valor_unitario >= min_price)
+    if max_price is not None:
+        count_query = count_query.filter(models.ItemAta.valor_unitario <= max_price)
+    if marca:
+        count_query = count_query.filter(
+            models.ItemAta.marca_modelo.ilike(f"%{marca}%")
+        )
+    if fornecedor_id:
+        count_query = count_query.filter(models.ItemAta.fornecedor_id == fornecedor_id)
+    if numero_ata:
+        count_query = count_query.join(
+            models.Ata, models.Ata.id == models.ItemAta.ata_id
+        ).filter(models.Ata.numero_ata.ilike(f"%{numero_ata}%"))
+
+    total_elements = count_query.count()
+
+    # Build data query with joins
     query = (
         db.query(models.ItemAta, models.VwSaldoItemAta.quantidade_saldo_disponivel)
         .join(models.VwSaldoItemAta, models.VwSaldoItemAta.id == models.ItemAta.id)
         .options(
             joinedload(models.ItemAta.fornecedor),
             joinedload(models.ItemAta.ata),
-            joinedload(models.ItemAta.grupo)
+            joinedload(models.ItemAta.grupo),
         )
     )
 
-    # Apply Filters
+    # Apply filters to data query
     if q:
         query = query.filter(models.ItemAta.descricao_especificacao.ilike(f"%{q}%"))
-    
     if min_price is not None:
         query = query.filter(models.ItemAta.valor_unitario >= min_price)
-        
     if max_price is not None:
         query = query.filter(models.ItemAta.valor_unitario <= max_price)
-        
     if marca:
         query = query.filter(models.ItemAta.marca_modelo.ilike(f"%{marca}%"))
-        
     if fornecedor_id:
         query = query.filter(models.ItemAta.fornecedor_id == fornecedor_id)
-        
     if numero_ata:
-        # We need to join the Ata table to filter by its attributes
         query = query.join(models.Ata, models.Ata.id == models.ItemAta.ata_id).filter(
             models.Ata.numero_ata.ilike(f"%{numero_ata}%")
         )
 
-    # Apply Sorting
+    # Determine sort direction
+    is_sorted = sort in ("price_asc", "price_desc")
     if sort == "price_desc":
         query = query.order_by(models.ItemAta.valor_unitario.desc())
-    else:  # default is price_asc
+    else:
         query = query.order_by(models.ItemAta.valor_unitario.asc())
 
     results = query.offset(skip).limit(limit).all()
 
-    # Map the tuple (ItemAta, quantidade_saldo_disponivel) to the response schema format
+    # Map results
     response_items = []
     for item, saldo_disp in results:
-        # Set the dynamic saldo property so that it gets serialized into Pydantic
         item.quantidade_saldo_disponivel = saldo_disp
         response_items.append(item)
 
-    return response_items
+    page_number = skip // limit if limit > 0 else 0
+    total_pages = (total_elements + limit - 1) // limit if limit > 0 else 0
+    number_of_elements = len(response_items)
+    is_first = page_number == 0
+    is_last = page_number >= total_pages - 1 or total_pages == 0
+    is_empty = number_of_elements == 0
+
+    return schemas.ItemSearchPageResponse(
+        content=response_items,
+        empty=is_empty,
+        first=is_first,
+        last=is_last,
+        number=page_number,
+        numberOfElements=number_of_elements,
+        pageable=schemas.PageableResponse(
+            offset=skip,
+            pageNumber=page_number,
+            pageSize=limit,
+            paged=True,
+            sort=schemas.SortResponse(
+                empty=not is_sorted,
+                sorted=is_sorted,
+                unsorted=not is_sorted,
+            ),
+            unpaged=False,
+        ),
+        size=limit,
+        sort=schemas.SortResponse(
+            empty=not is_sorted,
+            sorted=is_sorted,
+            unsorted=not is_sorted,
+        ),
+        totalElements=total_elements,
+        totalPages=total_pages,
+    )
 
 
-@router.put("/{item_ata_id}", response_model=schemas.ItemAtaResponse, summary="Atualizar um item da ATA")
+@router.put(
+    "/{item_ata_id}",
+    response_model=schemas.ItemAtaResponse,
+    summary="Atualizar um item da ATA",
+)
 def update_item_ata(
     item_ata_id: UUID,
     item_update: schemas.ItemAtaUpdate,
     db: Session = Depends(get_db),
-    current_user: models.Usuario = Depends(auth.get_current_user)
+    current_user: models.Usuario = Depends(auth.get_current_user),
 ):
     """
     Atualiza as informações de um item de ATA (ItemAta) por ID.
@@ -108,26 +178,28 @@ def update_item_ata(
     )
     if not item:
         raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Item da ATA não encontrado."
+            status_code=status.HTTP_404_NOT_FOUND, detail="Item da ATA não encontrado."
         )
 
-    user_role = current_user.papel.value if hasattr(current_user.papel, "value") else current_user.papel
+    user_role = (
+        current_user.papel.value
+        if hasattr(current_user.papel, "value")
+        else current_user.papel
+    )
 
     # 2. Verificar permissões com base no papel
     is_admin_gerenciador = (
-        user_role == "ADMIN_GERENCIADOR" 
+        user_role == "ADMIN_GERENCIADOR"
         and item.ata.orgao_gerenciador_id == current_user.orgao_id
     )
     is_fornecedor_dono = (
-        user_role == "FORNECEDOR"
-        and item.fornecedor_id == current_user.fornecedor_id
+        user_role == "FORNECEDOR" and item.fornecedor_id == current_user.fornecedor_id
     )
 
     if not is_admin_gerenciador and not is_fornecedor_dono:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Acesso negado: você não tem permissão para editar este item."
+            detail="Acesso negado: você não tem permissão para editar este item.",
         )
 
     # 3. Extrair dados enviados no corpo da requisição
@@ -135,11 +207,13 @@ def update_item_ata(
 
     # Se for FORNECEDOR, validar que apenas marca_modelo e url_imagem estão sendo atualizados
     if is_fornecedor_dono:
-        other_fields = [k for k in update_data.keys() if k not in ["marca_modelo", "url_imagem"]]
+        other_fields = [
+            k for k in update_data.keys() if k not in ["marca_modelo", "url_imagem"]
+        ]
         if other_fields:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
-                detail="Acesso negado: fornecedores só têm permissão para atualizar os campos 'marca_modelo' e 'url_imagem'."
+                detail="Acesso negado: fornecedores só têm permissão para atualizar os campos 'marca_modelo' e 'url_imagem'.",
             )
 
     # 4. Aplicar as alterações
@@ -154,5 +228,5 @@ def update_item_ata(
         db.rollback()
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Erro ao atualizar o item da ATA: {str(e)}"
+            detail=f"Erro ao atualizar o item da ATA: {str(e)}",
         )

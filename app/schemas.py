@@ -1,23 +1,28 @@
-from pydantic import BaseModel, ConfigDict, EmailStr
-from uuid import UUID
 from datetime import date, datetime
 from decimal import Decimal
-from typing import List, Optional
 from enum import Enum
+from typing import List, Optional
+from uuid import UUID
+
+from pydantic import BaseModel, ConfigDict, EmailStr
+
 
 class TipoOrgao(str, Enum):
     FEDERAL = "FEDERAL"
     ESTADUAL = "ESTADUAL"
     MUNICIPAL = "MUNICIPAL"
 
+
 class PapelUsuario(str, Enum):
     ADMIN_GERENCIADOR = "ADMIN_GERENCIADOR"
     COMPRADOR = "COMPRADOR"
     FORNECEDOR = "FORNECEDOR"
 
+
 class TipoAdesao(str, Enum):
     DIRETA = "DIRETA"
     CARONA = "CARONA"
+
 
 class StatusPedido(str, Enum):
     PENDENTE = "PENDENTE"
@@ -36,8 +41,10 @@ class FornecedorBase(BaseModel):
     telefone: Optional[str] = None
     email: Optional[str] = None
 
+
 class FornecedorCreate(FornecedorBase):
     pass
+
 
 class FornecedorResponse(FornecedorBase):
     id: UUID
@@ -51,8 +58,10 @@ class OrgaoBase(BaseModel):
     tipo: TipoOrgao
     endereco: Optional[str] = None
 
+
 class OrgaoCreate(OrgaoBase):
     pass
+
 
 class OrgaoResponse(OrgaoBase):
     id: UUID
@@ -72,6 +81,7 @@ class ItemAtaParticipanteCreateNested(BaseModel):
     orgao_id: UUID
     quantidade_planejada: Decimal
 
+
 class ItemAtaParticipanteResponse(BaseModel):
     id: UUID
     item_ata_id: UUID
@@ -79,6 +89,7 @@ class ItemAtaParticipanteResponse(BaseModel):
     quantidade_planejada: Decimal
     orgao: Optional[OrgaoResponse] = None
     model_config = ConfigDict(from_attributes=True)
+
 
 class ItemAtaResponse(BaseModel):
     id: UUID
@@ -115,12 +126,15 @@ class AtaBase(BaseModel):
     vigencia_meses: int = 12
     valor_total_global: Optional[Decimal] = None
 
+
 class AtaCreate(AtaBase):
     pass
+
 
 class AtaResponse(AtaBase):
     id: UUID
     model_config = ConfigDict(from_attributes=True)
+
 
 class AtaDetailResponse(AtaResponse):
     orgao_gerenciador: OrgaoResponse
@@ -135,6 +149,7 @@ class ItemPedidoCreate(BaseModel):
     item_ata_id: UUID
     quantidade_solicitada: Decimal
     preco_unitario_no_pedido: Decimal
+
 
 class ItemPedidoResponse(BaseModel):
     id: UUID
@@ -155,6 +170,7 @@ class PedidoCreate(BaseModel):
     # consultando item_ata_participante para cada item do pedido
     itens: List[ItemPedidoCreate]
 
+
 class PedidoResponse(BaseModel):
     id: UUID
     orgao_comprador_id: UUID
@@ -166,6 +182,7 @@ class PedidoResponse(BaseModel):
     data_autorizacao: Optional[datetime] = None
     justificativa_rejeicao: Optional[str] = None
     model_config = ConfigDict(from_attributes=True)
+
 
 class PedidoDetailResponse(PedidoResponse):
     orgao_comprador: OrgaoResponse
@@ -206,13 +223,16 @@ class ItemAtaCreateNested(BaseModel):
     quantidade_total_ofertada: Optional[Decimal] = None
     participantes: List[ItemAtaParticipanteCreateNested] = []
 
+
 class GrupoLoteCreateNested(BaseModel):
     numero_grupo: str
     descricao: Optional[str] = None
 
+
 class RegraLimiteCaronaCreateNested(BaseModel):
     percentual_maximo_do_saldo: Decimal
     descricao: Optional[str] = None
+
 
 class AtaCreateNested(BaseModel):
     numero_ata: str
@@ -223,7 +243,7 @@ class AtaCreateNested(BaseModel):
     data_publicacao: Optional[date] = None
     vigencia_meses: int = 12
     valor_total_global: Optional[Decimal] = None
-    
+
     grupos: List[GrupoLoteCreateNested] = []
     items: List[ItemAtaCreateNested] = []
     regras_carona: List[RegraLimiteCaronaCreateNested] = []
@@ -238,17 +258,46 @@ class ItemSearchResponse(BaseModel):
     marca_modelo: Optional[str] = None
     url_imagem: Optional[str] = None
     valor_unitario: Decimal
-    
+
     # Balances
     quantidade_total_ofertada: Decimal
     quantidade_saldo_disponivel: Decimal
-    
+
     # Parent context
     fornecedor: FornecedorResponse
     ata: AtaResponse
     grupo: Optional[GrupoLoteResponse] = None
-    
+
     model_config = ConfigDict(from_attributes=True)
+
+
+class SortResponse(BaseModel):
+    empty: bool
+    sorted: bool
+    unsorted: bool
+
+
+class PageableResponse(BaseModel):
+    offset: int
+    pageNumber: int
+    pageSize: int
+    paged: bool
+    sort: SortResponse
+    unpaged: bool
+
+
+class ItemSearchPageResponse(BaseModel):
+    content: List[ItemSearchResponse]
+    empty: bool
+    first: bool
+    last: bool
+    number: int
+    numberOfElements: int
+    pageable: PageableResponse
+    size: int
+    sort: SortResponse
+    totalElements: int
+    totalPages: int
 
 
 # AUTHENTICATION SCHEMAS
@@ -256,14 +305,17 @@ class Token(BaseModel):
     access_token: str
     token_type: str
 
+
 class TokenData(BaseModel):
     usuario_id: Optional[UUID] = None
     email: Optional[str] = None
     papel: Optional[PapelUsuario] = None
 
+
 class LoginRequest(BaseModel):
     email: str
     password: str
+
 
 class TokenResponse(BaseModel):
     access_token: str
@@ -289,7 +341,7 @@ class UserResponse(BaseModel):
     papel: PapelUsuario
     orgao_id: Optional[UUID] = None
     fornecedor_id: Optional[UUID] = None
-    
+
     model_config = ConfigDict(from_attributes=True)
 
 
@@ -318,6 +370,7 @@ class ItemAtaParticipanteMonitorResponse(BaseModel):
     quantidade_planejada: Decimal
     quantidade_consumida: Decimal
 
+
 class ItemAtaMonitorResponse(BaseModel):
     id: UUID
     numero_item: Optional[str] = None
@@ -333,6 +386,7 @@ class ItemAtaMonitorResponse(BaseModel):
     quantidade_consumida_caronas: Decimal
     participantes: List[ItemAtaParticipanteMonitorResponse] = []
 
+
 class AtaMonitorResponse(BaseModel):
     id: UUID
     numero_ata: str
@@ -345,6 +399,3 @@ class AtaMonitorResponse(BaseModel):
     orgao_gerenciador_nome: str
     orgao_gerenciador_cnpj: str
     items: List[ItemAtaMonitorResponse] = []
-
-
-
