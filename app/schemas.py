@@ -1,10 +1,12 @@
 from datetime import date, datetime
 from decimal import Decimal
 from enum import Enum
-from typing import List, Optional
+from typing import Generic, List, Optional, TypeVar
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, EmailStr
+
+T = TypeVar("T")
 
 
 class TipoOrgao(str, Enum):
@@ -286,8 +288,8 @@ class PageableResponse(BaseModel):
     unpaged: bool
 
 
-class ItemSearchPageResponse(BaseModel):
-    content: List[ItemSearchResponse]
+class PageResponse(BaseModel, Generic[T]):
+    content: List[T]
     empty: bool
     first: bool
     last: bool
@@ -298,6 +300,60 @@ class ItemSearchPageResponse(BaseModel):
     sort: SortResponse
     totalElements: int
     totalPages: int
+
+    @classmethod
+    def build(
+        cls,
+        content: List[T],
+        total_elements: int,
+        skip: int,
+        limit: int,
+        sort: Optional[SortResponse] = None,
+    ):
+        page_number = skip // limit if limit > 0 else 0
+        total_pages = (total_elements + limit - 1) // limit if limit > 0 else 0
+        number_of_elements = len(content)
+        is_first = page_number == 0
+        is_last = page_number >= total_pages - 1 or total_pages == 0
+        is_empty = number_of_elements == 0
+        sort = sort or SortResponse(empty=True, sorted=False, unsorted=True)
+
+        return cls(
+            content=content,
+            empty=is_empty,
+            first=is_first,
+            last=is_last,
+            number=page_number,
+            numberOfElements=number_of_elements,
+            pageable=PageableResponse(
+                offset=skip,
+                pageNumber=page_number,
+                pageSize=limit,
+                paged=True,
+                sort=sort,
+                unpaged=False,
+            ),
+            size=limit,
+            sort=sort,
+            totalElements=total_elements,
+            totalPages=total_pages,
+        )
+
+
+class ItemSearchPageResponse(PageResponse[ItemSearchResponse]):
+    pass
+
+
+class SupplierItemPageResponse(PageResponse[ItemSearchResponse]):
+    pass
+
+
+class SupplierOrderPageResponse(PageResponse[PedidoDetailResponse]):
+    pass
+
+
+class AtaBalancePageResponse(PageResponse[VwSaldoItemAtaResponse]):
+    pass
 
 
 # AUTHENTICATION SCHEMAS
@@ -399,3 +455,7 @@ class AtaMonitorResponse(BaseModel):
     orgao_gerenciador_nome: str
     orgao_gerenciador_cnpj: str
     items: List[ItemAtaMonitorResponse] = []
+
+
+class AtaMonitorPageResponse(PageResponse[AtaMonitorResponse]):
+    pass

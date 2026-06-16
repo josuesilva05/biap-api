@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session, joinedload
 from typing import List
 from uuid import UUID
@@ -54,21 +54,21 @@ def get_supplier(
         )
     return supplier
 
-@router.get("/{supplier_id}/items", response_model=List[schemas.ItemSearchResponse], summary="Listar itens ganhos pelo fornecedor")
+@router.get("/{supplier_id}/items", response_model=schemas.SupplierItemPageResponse, summary="Listar itens ganhos pelo fornecedor")
 def get_supplier_items(
     supplier_id: UUID,
+    skip: int = Query(0, ge=0),
+    limit: int = Query(20, ge=1, le=100),
     db: Session = Depends(get_db),
     current_user: models.Usuario = Depends(auth.get_current_user)
 ):
-    """Lista todos os itens ganhos por um fornecedor específico, incluindo o saldo físico disponível."""
-    # Se for papel FORNECEDOR, ele só pode acessar os próprios itens
+    """Lista os itens ganhos por um fornecedor específico, incluindo o saldo físico disponível, com paginação no formato Spring Page."""
     user_role = current_user.papel.value if hasattr(current_user.papel, "value") else current_user.papel
     if user_role == "FORNECEDOR" and current_user.fornecedor_id != supplier_id:
         raise HTTPException(
             status_code=403,
             detail="Acesso negado: você só pode consultar os itens da sua própria empresa."
         )
-    # Check if supplier exists
     supplier_exists = db.query(models.Fornecedor.id).filter(models.Fornecedor.id == supplier_id).first()
     if not supplier_exists:
         raise HTTPException(
@@ -76,7 +76,8 @@ def get_supplier_items(
             detail="Fornecedor não encontrado."
         )
     
-    # Query won items with their calculated balances
+    total_elements = db.query(models.ItemAta).filter(models.ItemAta.fornecedor_id == supplier_id).count()
+    
     results = (
         db.query(models.ItemAta, models.VwSaldoItemAta.quantidade_saldo_disponivel)
         .join(models.VwSaldoItemAta, models.VwSaldoItemAta.id == models.ItemAta.id)
@@ -86,6 +87,8 @@ def get_supplier_items(
             joinedload(models.ItemAta.grupo)
         )
         .filter(models.ItemAta.fornecedor_id == supplier_id)
+        .offset(skip)
+        .limit(limit)
         .all()
     )
     
@@ -93,23 +96,29 @@ def get_supplier_items(
     for item, saldo_disp in results:
         item.quantidade_saldo_disponivel = saldo_disp
         response_items.append(item)
-    return response_items
+    
+    return schemas.SupplierItemPageResponse.build(
+        content=response_items,
+        total_elements=total_elements,
+        skip=skip,
+        limit=limit,
+    )
 
-@router.get("/{supplier_id}/orders", response_model=List[schemas.PedidoDetailResponse], summary="Listar pedidos do fornecedor (Central de Notificações)")
+@router.get("/{supplier_id}/orders", response_model=schemas.SupplierOrderPageResponse, summary="Listar pedidos do fornecedor (Central de Notificações)")
 def get_supplier_orders(
     supplier_id: UUID,
+    skip: int = Query(0, ge=0),
+    limit: int = Query(20, ge=1, le=100),
     db: Session = Depends(get_db),
     current_user: models.Usuario = Depends(auth.get_current_user)
 ):
-    """Central de Notificações do Fornecedor: Lista todos os pedidos que contêm itens deste fornecedor."""
-    # Se for papel FORNECEDOR, ele só pode acessar os próprios pedidos
+    """Central de Notificações do Fornecedor: Lista os pedidos que contêm itens deste fornecedor, com paginação no formato Spring Page."""
     user_role = current_user.papel.value if hasattr(current_user.papel, "value") else current_user.papel
     if user_role == "FORNECEDOR" and current_user.fornecedor_id != supplier_id:
         raise HTTPException(
             status_code=403,
             detail="Acesso negado: você só pode consultar pedidos direcionados à sua própria empresa."
         )
-    # Check if supplier exists
     supplier_exists = db.query(models.Fornecedor.id).filter(models.Fornecedor.id == supplier_id).first()
     if not supplier_exists:
         raise HTTPException(
@@ -117,7 +126,14 @@ def get_supplier_orders(
             detail="Fornecedor não encontrado."
         )
     
-    # Query orders (notification center) that contain items belonging to this supplier
+    base_join = (
+        db.query(models.Pedido.id)
+        .join(models.ItemPedido, models.ItemPedido.pedido_id == models.Pedido.id)
+        .join(models.ItemAta, models.ItemAta.id == models.ItemPedido.item_ata_id)
+        .filter(models.ItemAta.fornecedor_id == supplier_id)
+    )
+    total_elements = base_join.distinct().count()
+    
     orders = (
         db.query(models.Pedido)
         .options(
@@ -129,6 +145,14 @@ def get_supplier_orders(
         .filter(models.ItemAta.fornecedor_id == supplier_id)
         .order_by(models.Pedido.data_pedido.desc())
         .distinct()
+        .offset(skip)
+        .limit(limit)
         .all()
     )
-    return orders
+    
+    return schemas.SupplierOrderPageResponse.build(
+        content=orders,
+        total_elements=total_elements,
+        skip=skip,
+        limit=limit,
+    )

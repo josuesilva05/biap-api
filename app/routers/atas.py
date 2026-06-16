@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session, joinedload
 from typing import List
 from uuid import UUID
@@ -18,18 +18,23 @@ def list_atas(
     atas = db.query(models.Ata).offset(skip).limit(limit).all()
     return atas
 
-@router.get("/monitoring", response_model=List[schemas.AtaMonitorResponse], summary="Obter dados para monitoramento das ATAs")
+@router.get("/monitoring", response_model=schemas.AtaMonitorPageResponse, summary="Obter dados para monitoramento das ATAs")
 def get_ata_monitoring(
+    skip: int = Query(0, ge=0),
+    limit: int = Query(20, ge=1, le=100),
     db: Session = Depends(get_db),
     current_user: models.Usuario = Depends(auth.get_current_user)
 ):
-    """Retorna dados consolidados de consumo de todas as ATAs para fins de monitoramento geral."""
+    """Retorna dados consolidados de consumo das ATAs para fins de monitoramento geral, com paginação no formato Spring Page."""
     from sqlalchemy import func
     
-    # Query all ATAs with their managing organ
+    total_elements = db.query(models.Ata).count()
+    
     atas = (
         db.query(models.Ata)
         .options(joinedload(models.Ata.orgao_gerenciador))
+        .offset(skip)
+        .limit(limit)
         .all()
     )
     
@@ -124,7 +129,12 @@ def get_ata_monitoring(
             )
         )
         
-    return result
+    return schemas.AtaMonitorPageResponse.build(
+        content=result,
+        total_elements=total_elements,
+        skip=skip,
+        limit=limit,
+    )
 
 @router.get("/{ata_id}", response_model=schemas.AtaDetailResponse, summary="Obter detalhe da ATA")
 def get_ata(
@@ -151,23 +161,38 @@ def get_ata(
         )
     return ata
 
-@router.get("/{ata_id}/balances", response_model=List[schemas.VwSaldoItemAtaResponse], summary="Listar saldos dos itens da ATA")
+@router.get("/{ata_id}/balances", response_model=schemas.AtaBalancePageResponse, summary="Listar saldos dos itens da ATA")
 def get_ata_balances(
     ata_id: UUID,
+    skip: int = Query(0, ge=0),
+    limit: int = Query(20, ge=1, le=100),
     db: Session = Depends(get_db),
     current_user: models.Usuario = Depends(auth.get_current_user)
 ):
-    """Consulta os saldos físicos disponíveis de todos os itens de uma determinada ATA."""
-    # Check if Ata exists
+    """Consulta os saldos físicos disponíveis dos itens de uma determinada ATA, com paginação no formato Spring Page."""
     ata_exists = db.query(models.Ata.id).filter(models.Ata.id == ata_id).first()
     if not ata_exists:
         raise HTTPException(
             status_code=404,
             detail="Ata não encontrada."
         )
-        
-    balances = db.query(models.VwSaldoItemAta).filter(models.VwSaldoItemAta.ata_id == ata_id).all()
-    return balances
+    
+    total_elements = db.query(models.VwSaldoItemAta).filter(models.VwSaldoItemAta.ata_id == ata_id).count()
+    
+    balances = (
+        db.query(models.VwSaldoItemAta)
+        .filter(models.VwSaldoItemAta.ata_id == ata_id)
+        .offset(skip)
+        .limit(limit)
+        .all()
+    )
+    
+    return schemas.AtaBalancePageResponse.build(
+        content=balances,
+        total_elements=total_elements,
+        skip=skip,
+        limit=limit,
+    )
 
 @router.get("/balances/item/{item_ata_id}", response_model=schemas.VwSaldoItemAtaResponse, summary="Obter saldo do item da ATA")
 def get_item_balance(
