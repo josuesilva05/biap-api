@@ -314,6 +314,7 @@ def create_ata(
             descricao_especificacao=item_in.descricao_especificacao,
             unidade_medida=item_in.unidade_medida,
             marca_modelo=item_in.marca_modelo,
+            url_imagem=item_in.url_imagem,
             valor_unitario=item_in.valor_unitario,
             quantidade_total_ofertada=quantidade_total
         )
