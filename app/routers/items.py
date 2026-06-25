@@ -74,8 +74,9 @@ def search_items(
         .join(models.VwSaldoItemAta, models.VwSaldoItemAta.id == models.ItemAta.id)
         .options(
             joinedload(models.ItemAta.fornecedor),
-            joinedload(models.ItemAta.ata),
+            joinedload(models.ItemAta.ata).joinedload(models.Ata.regras_carona),
             joinedload(models.ItemAta.grupo),
+            joinedload(models.ItemAta.participantes),
         )
     )
 
