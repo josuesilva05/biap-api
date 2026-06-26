@@ -53,3 +53,54 @@ def get_organ(
             detail="Órgão não encontrado."
         )
     return organ
+
+
+@router.put("/{organ_id}", response_model=schemas.OrgaoResponse, summary="Atualizar órgão público")
+def update_organ(
+    organ_id: UUID,
+    organ_data: schemas.OrgaoUpdate,
+    db: Session = Depends(get_db),
+    current_user: models.Usuario = Depends(auth.RoleChecker(["ADMIN_GERENCIADOR"]))
+):
+    """Atualiza dados cadastrais de um órgão público."""
+    db_organ = db.query(models.Orgao).filter(models.Orgao.id == organ_id).first()
+    if not db_organ:
+        raise HTTPException(status_code=404, detail="Órgão não encontrado.")
+    
+    # Check CNPJ conflict
+    if organ_data.cnpj and organ_data.cnpj != db_organ.cnpj:
+        conflict = db.query(models.Orgao).filter(models.Orgao.cnpj == organ_data.cnpj).first()
+        if conflict:
+            raise HTTPException(status_code=400, detail="Um órgão com este CNPJ já existe.")
+
+    update_dict = organ_data.model_dump(exclude_unset=True)
+    for key, value in update_dict.items():
+        setattr(db_organ, key, value)
+
+    db.commit()
+    db.refresh(db_organ)
+    return db_organ
+
+
+@router.delete("/{organ_id}", status_code=status.HTTP_204_NO_CONTENT, summary="Deletar órgão público")
+def delete_organ(
+    organ_id: UUID,
+    db: Session = Depends(get_db),
+    current_user: models.Usuario = Depends(auth.RoleChecker(["ADMIN_GERENCIADOR"]))
+):
+    """Exclui um órgão público se ele não tiver vínculos ativos."""
+    db_organ = db.query(models.Orgao).filter(models.Orgao.id == organ_id).first()
+    if not db_organ:
+        raise HTTPException(status_code=404, detail="Órgão não encontrado.")
+    
+    # Check relationships
+    if db_organ.users or db_organ.atas or db_organ.pedidos:
+        raise HTTPException(
+            status_code=400,
+            detail="Este órgão possui atas, pedidos ou usuários vinculados e não pode ser excluído."
+        )
+
+    db.delete(db_organ)
+    db.commit()
+    return
+

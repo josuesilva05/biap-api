@@ -1,7 +1,14 @@
+from pathlib import Path
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from app.routers import suppliers, organs, atas, orders, items, auth
+from fastapi.staticfiles import StaticFiles
+from app.routers import suppliers, organs, atas, orders, items, auth, uploads
 from app.config import settings
+
+# Garantir que a pasta de uploads exista ao iniciar
+UPLOAD_DIR = Path("/code/uploads/items")
+UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 
 app = FastAPI(
     title="BIAP - API da Plataforma de Business Intelligence e Contratações",
@@ -34,6 +41,10 @@ app.include_router(organs.router)
 app.include_router(atas.router)
 app.include_router(orders.router)
 app.include_router(items.router)
+app.include_router(uploads.router)
+
+# Servir a pasta de uploads como arquivos estáticos (imagens de produtos)
+app.mount("/uploads", StaticFiles(directory="/code/uploads"), name="uploads")
 
 @app.get("/", tags=["Geral"], summary="Obter status da API")
 def read_root():

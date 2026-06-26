@@ -189,28 +189,30 @@ def create_order(
             )
 
         # A. Physical balance check
-        # Query current active consumed quantity (Authorized or Emitted)
-        active_consumed = (
-            db.query(func.coalesce(func.sum(models.ItemPedido.quantidade_solicitada), 0))
-            .join(models.Pedido, models.Pedido.id == models.ItemPedido.pedido_id)
-            .filter(
-                models.ItemPedido.item_ata_id == item_ata.id,
-                models.Pedido.status.in_([schemas.StatusPedido.AUTORIZADO.value, schemas.StatusPedido.EMITIDO.value])
-            )
-            .scalar()
-        )
-        available_balance = item_ata.quantidade_total_ofertada - active_consumed
-
-        if item_in.quantidade_solicitada > available_balance:
-            db.rollback()
-            raise HTTPException(
-                status_code=400,
-                detail=(
-                    f"Saldo físico insuficiente para o item {item_ata.numero_item} "
-                    f"({item_ata.descricao_especificacao[:30]}...). "
-                    f"Solicitado: {item_in.quantidade_solicitada}, Disponível: {available_balance}."
+        # Query current active consumed quantity (Authorized or Emitted) - only for DIRETA orders
+        if resolved_tipo_adesao == schemas.TipoAdesao.DIRETA:
+            active_consumed = (
+                db.query(func.coalesce(func.sum(models.ItemPedido.quantidade_solicitada), 0))
+                .join(models.Pedido, models.Pedido.id == models.ItemPedido.pedido_id)
+                .filter(
+                    models.ItemPedido.item_ata_id == item_ata.id,
+                    models.Pedido.tipo_adesao == schemas.TipoAdesao.DIRETA.value,
+                    models.Pedido.status.in_([schemas.StatusPedido.AUTORIZADO.value, schemas.StatusPedido.EMITIDO.value])
                 )
+                .scalar()
             )
+            available_balance = item_ata.quantidade_total_ofertada - active_consumed
+
+            if item_in.quantidade_solicitada > available_balance:
+                db.rollback()
+                raise HTTPException(
+                    status_code=400,
+                    detail=(
+                        f"Saldo físico insuficiente para o item {item_ata.numero_item} "
+                        f"({item_ata.descricao_especificacao[:30]}...). "
+                        f"Solicitado: {item_in.quantidade_solicitada}, Disponível: {available_balance}."
+                    )
+                )
 
         # B. Validação de limite individual do PARTICIPANTE (pedido DIRETA)
         # A cota do órgão está em item_ata_participante.quantidade_planejada.
@@ -258,9 +260,14 @@ def create_order(
         # B. Carona legal limit check — DUAS TRAVAS INDEPENDENTES
         if resolved_tipo_adesao == schemas.TipoAdesao.CARONA:
 
-            # === TRAVA 1: Limite individual por pedido de carona (50% da qtd inicial) ===
-            # Nenhum único órgão carona pode solicitar mais que 50% da quantidade inicial do item.
-            limite_individual_carona = item_ata.quantidade_total_ofertada * 50 / 100
+            # === TRAVA 1: Limite individual por pedido de carona (dinâmico via regra) ===
+            # Nenhum único órgão carona pode solicitar mais que o percentual máximo configurado na ATA.
+            percentual_limite = 50.0
+            regra = db.query(models.RegraLimiteCarona).filter(models.RegraLimiteCarona.ata_id == item_ata.ata_id).first()
+            if regra:
+                percentual_limite = float(regra.percentual_maximo_do_saldo)
+
+            limite_individual_carona = item_ata.quantidade_total_ofertada * percentual_limite / 100
 
             if item_in.quantidade_solicitada > limite_individual_carona:
                 db.rollback()
@@ -268,7 +275,7 @@ def create_order(
                     status_code=400,
                     detail=(
                         f"Trava de Carona Ativada para o item {item_ata.numero_item}: "
-                        f"Um único órgão carona não pode solicitar mais que 50% da quantidade inicial "
+                        f"Um único órgão carona não pode solicitar mais que {percentual_limite}% da quantidade inicial "
                         f"({limite_individual_carona} unidades). "
                         f"Quantidade solicitada: {item_in.quantidade_solicitada}."
                     )

@@ -156,3 +156,54 @@ def get_supplier_orders(
         skip=skip,
         limit=limit,
     )
+
+
+@router.put("/{supplier_id}", response_model=schemas.FornecedorResponse, summary="Atualizar fornecedor")
+def update_supplier(
+    supplier_id: UUID,
+    supplier_data: schemas.FornecedorUpdate,
+    db: Session = Depends(get_db),
+    current_user: models.Usuario = Depends(auth.RoleChecker(["ADMIN_GERENCIADOR"]))
+):
+    """Atualiza dados cadastrais de um fornecedor."""
+    db_supplier = db.query(models.Fornecedor).filter(models.Fornecedor.id == supplier_id).first()
+    if not db_supplier:
+        raise HTTPException(status_code=404, detail="Fornecedor não encontrado.")
+    
+    # Check CNPJ conflict if CNPJ is updated
+    if supplier_data.cnpj and supplier_data.cnpj != db_supplier.cnpj:
+        conflict = db.query(models.Fornecedor).filter(models.Fornecedor.cnpj == supplier_data.cnpj).first()
+        if conflict:
+            raise HTTPException(status_code=400, detail="Um fornecedor com este CNPJ já existe.")
+
+    update_dict = supplier_data.model_dump(exclude_unset=True)
+    for key, value in update_dict.items():
+        setattr(db_supplier, key, value)
+
+    db.commit()
+    db.refresh(db_supplier)
+    return db_supplier
+
+
+@router.delete("/{supplier_id}", status_code=status.HTTP_204_NO_CONTENT, summary="Deletar fornecedor")
+def delete_supplier(
+    supplier_id: UUID,
+    db: Session = Depends(get_db),
+    current_user: models.Usuario = Depends(auth.RoleChecker(["ADMIN_GERENCIADOR"]))
+):
+    """Exclui um fornecedor se ele não tiver vínculos ativos."""
+    db_supplier = db.query(models.Fornecedor).filter(models.Fornecedor.id == supplier_id).first()
+    if not db_supplier:
+        raise HTTPException(status_code=404, detail="Fornecedor não encontrado.")
+    
+    # Check relationships
+    if db_supplier.items or db_supplier.users:
+        raise HTTPException(
+            status_code=400,
+            detail="Este fornecedor possui itens de ata ou usuários vinculados e não pode ser excluído."
+        )
+
+    db.delete(db_supplier)
+    db.commit()
+    return
+
