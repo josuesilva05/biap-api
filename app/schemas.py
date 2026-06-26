@@ -48,6 +48,16 @@ class FornecedorCreate(FornecedorBase):
     pass
 
 
+class FornecedorUpdate(BaseModel):
+    cnpj: Optional[str] = None
+    razao_social: Optional[str] = None
+    endereco: Optional[str] = None
+    nome_representante: Optional[str] = None
+    cpf_representante: Optional[str] = None
+    telefone: Optional[str] = None
+    email: Optional[str] = None
+
+
 class FornecedorResponse(FornecedorBase):
     id: UUID
     model_config = ConfigDict(from_attributes=True)
@@ -63,6 +73,13 @@ class OrgaoBase(BaseModel):
 
 class OrgaoCreate(OrgaoBase):
     pass
+
+
+class OrgaoUpdate(BaseModel):
+    cnpj: Optional[str] = None
+    nome: Optional[str] = None
+    tipo: Optional[TipoOrgao] = None
+    endereco: Optional[str] = None
 
 
 class OrgaoResponse(OrgaoBase):
@@ -135,7 +152,26 @@ class AtaCreate(AtaBase):
 
 class AtaResponse(AtaBase):
     id: UUID
+    status: str = "ATIVA"
+    regras_carona: List[RegraLimiteCaronaResponse] = []
     model_config = ConfigDict(from_attributes=True)
+
+
+class AtaUpdate(BaseModel):
+    """Campos editáveis do cabeçalho da ATA (todos opcionais)."""
+    numero_ata: Optional[str] = None
+    processo_administrativo: Optional[str] = None
+    numero_pregao: Optional[str] = None
+    data_assinatura: Optional[date] = None
+    data_publicacao: Optional[date] = None
+    vigencia_meses: Optional[int] = None
+    valor_total_global: Optional[Decimal] = None
+
+
+class AtaStatusUpdate(BaseModel):
+    """Payload para mudar o status da ATA (inativar/cancelar/reativar)."""
+    status: str  # ATIVA | INATIVA | CANCELADA
+    justificativa: str  # obrigatória
 
 
 class AtaDetailResponse(AtaResponse):
@@ -269,6 +305,7 @@ class ItemSearchResponse(BaseModel):
     fornecedor: FornecedorResponse
     ata: AtaResponse
     grupo: Optional[GrupoLoteResponse] = None
+    participantes: List[ItemAtaParticipanteResponse] = []
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -454,8 +491,24 @@ class AtaMonitorResponse(BaseModel):
     valor_total_global: Optional[Decimal] = None
     orgao_gerenciador_nome: str
     orgao_gerenciador_cnpj: str
+    status: str = "ATIVA"
     items: List[ItemAtaMonitorResponse] = []
 
 
 class AtaMonitorPageResponse(PageResponse[AtaMonitorResponse]):
     pass
+
+
+class AtaAuditLogResponse(BaseModel):
+    id: UUID
+    ata_id: UUID
+    usuario_id: Optional[UUID] = None
+    usuario_email: Optional[str] = None
+    acao: str
+    campo_alterado: Optional[str] = None
+    valor_anterior: Optional[str] = None
+    valor_novo: Optional[str] = None
+    justificativa: Optional[str] = None
+    criado_em: datetime
+
+    model_config = ConfigDict(from_attributes=True)

@@ -136,6 +136,152 @@ def get_ata_monitoring(
         limit=limit,
     )
 
+
+@router.patch("/{ata_id}", response_model=schemas.AtaResponse, summary="Editar metadados da ATA")
+def update_ata(
+    ata_id: UUID,
+    payload: schemas.AtaUpdate,
+    db: Session = Depends(get_db),
+    current_user: models.Usuario = Depends(auth.RoleChecker(["ADMIN_GERENCIADOR"]))
+):
+    """Atualiza os campos do cabeçalho de uma ATA. Cada campo alterado gera uma entrada no log de auditoria."""
+    ata = db.query(models.Ata).filter(models.Ata.id == ata_id).first()
+    if not ata:
+        raise HTTPException(status_code=404, detail="ATA não encontrada.")
+
+    # Mapeia campos do payload → atributos do model
+    EDITAVEIS = {
+        "numero_ata": "Número ATA",
+        "processo_administrativo": "Processo Administrativo",
+        "numero_pregao": "Número do Pregão",
+        "data_assinatura": "Data de Assinatura",
+        "data_publicacao": "Data de Publicação",
+        "vigencia_meses": "Vigência (meses)",
+        "valor_total_global": "Valor Total Global",
+    }
+
+    mudancas = []
+    for campo, label in EDITAVEIS.items():
+        novo = getattr(payload, campo)
+        if novo is None:
+            continue
+        anterior = getattr(ata, campo)
+        if str(anterior) != str(novo):
+            mudancas.append((campo, label, str(anterior) if anterior is not None else None, str(novo)))
+            setattr(ata, campo, novo)
+
+    if not mudancas:
+        return ata  # nada mudou, retorna sem gravar log
+
+    # Verifica conflito de numero_ata
+    if payload.numero_ata and payload.numero_ata != ata.numero_ata:
+        existe = db.query(models.Ata).filter(
+            models.Ata.numero_ata == payload.numero_ata,
+            models.Ata.id != ata_id
+        ).first()
+        if existe:
+            raise HTTPException(status_code=400, detail=f"Já existe uma ATA com o número {payload.numero_ata}.")
+
+    for campo, label, anterior, novo in mudancas:
+        log = models.AtaAuditLog(
+            ata_id=ata.id,
+            usuario_id=current_user.id,
+            acao="EDICAO_METADADOS",
+            campo_alterado=label,
+            valor_anterior=anterior,
+            valor_novo=novo,
+        )
+        db.add(log)
+
+    db.commit()
+    db.refresh(ata)
+    return ata
+
+
+@router.patch("/{ata_id}/status", response_model=schemas.AtaResponse, summary="Alterar status da ATA")
+def update_ata_status(
+    ata_id: UUID,
+    payload: schemas.AtaStatusUpdate,
+    db: Session = Depends(get_db),
+    current_user: models.Usuario = Depends(auth.RoleChecker(["ADMIN_GERENCIADOR"]))
+):
+    """Inativa, cancela ou reativa uma ATA. Justificativa é obrigatória. Gera log de auditoria."""
+    STATUS_VALIDOS = {"ATIVA", "INATIVA", "CANCELADA"}
+    if payload.status not in STATUS_VALIDOS:
+        raise HTTPException(status_code=400, detail=f"Status inválido. Use: {', '.join(STATUS_VALIDOS)}")
+
+    if not payload.justificativa or not payload.justificativa.strip():
+        raise HTTPException(status_code=422, detail="Justificativa é obrigatória para alterar o status da ATA.")
+
+    ata = db.query(models.Ata).filter(models.Ata.id == ata_id).first()
+    if not ata:
+        raise HTTPException(status_code=404, detail="ATA não encontrada.")
+
+    if ata.status == payload.status:
+        raise HTTPException(status_code=400, detail=f"A ATA já está com status '{payload.status}'.")
+
+    ACAO_MAP = {
+        "INATIVA": "INATIVACAO",
+        "CANCELADA": "CANCELAMENTO",
+        "ATIVA": "REATIVACAO",
+    }
+
+    status_anterior = ata.status
+    ata.status = payload.status
+
+    log = models.AtaAuditLog(
+        ata_id=ata.id,
+        usuario_id=current_user.id,
+        acao=ACAO_MAP.get(payload.status, "ALTERACAO_STATUS"),
+        campo_alterado="Status",
+        valor_anterior=status_anterior,
+        valor_novo=payload.status,
+        justificativa=payload.justificativa.strip(),
+    )
+    db.add(log)
+    db.commit()
+    db.refresh(ata)
+    return ata
+
+
+@router.get("/{ata_id}/audit-log", response_model=list[schemas.AtaAuditLogResponse], summary="Histórico de auditoria da ATA")
+def get_ata_audit_log(
+    ata_id: UUID,
+    db: Session = Depends(get_db),
+    current_user: models.Usuario = Depends(auth.get_current_user)
+):
+    """Retorna o histórico completo de alterações de uma ATA, do mais recente ao mais antigo."""
+    ata_exists = db.query(models.Ata.id).filter(models.Ata.id == ata_id).first()
+    if not ata_exists:
+        raise HTTPException(status_code=404, detail="ATA não encontrada.")
+
+    logs = (
+        db.query(models.AtaAuditLog)
+        .filter(models.AtaAuditLog.ata_id == ata_id)
+        .order_by(models.AtaAuditLog.criado_em.desc())
+        .all()
+    )
+
+    result = []
+    for entry in logs:
+        usuario_email = None
+        if entry.usuario_id:
+            u = db.query(models.Usuario).filter(models.Usuario.id == entry.usuario_id).first()
+            usuario_email = u.email if u else None
+        result.append(schemas.AtaAuditLogResponse(
+            id=entry.id,
+            ata_id=entry.ata_id,
+            usuario_id=entry.usuario_id,
+            usuario_email=usuario_email,
+            acao=entry.acao,
+            campo_alterado=entry.campo_alterado,
+            valor_anterior=entry.valor_anterior,
+            valor_novo=entry.valor_novo,
+            justificativa=entry.justificativa,
+            criado_em=entry.criado_em,
+        ))
+    return result
+
 @router.get("/{ata_id}", response_model=schemas.AtaDetailResponse, summary="Obter detalhe da ATA")
 def get_ata(
     ata_id: UUID,
@@ -314,6 +460,7 @@ def create_ata(
             descricao_especificacao=item_in.descricao_especificacao,
             unidade_medida=item_in.unidade_medida,
             marca_modelo=item_in.marca_modelo,
+            url_imagem=item_in.url_imagem,
             valor_unitario=item_in.valor_unitario,
             quantidade_total_ofertada=quantidade_total
         )

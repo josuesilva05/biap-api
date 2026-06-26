@@ -277,7 +277,9 @@ SELECT
     COALESCE(SUM(ip.quantidade_solicitada), 0) AS quantidade_consumida,
 
     -- Saldo físico restante
-    (ia.quantidade_total_ofertada - COALESCE(SUM(ip.quantidade_solicitada), 0)) AS quantidade_saldo_disponivel
+    (ia.quantidade_total_ofertada - COALESCE(SUM(ip.quantidade_solicitada) FILTER (
+        WHERE p.tipo_adesao = 'DIRETA'::"public".tipo_adesao
+    ), 0)) AS quantidade_saldo_disponivel
 
 FROM item_ata ia
     LEFT JOIN item_pedido ip ON (ip.item_ata_id = ia.id)

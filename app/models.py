@@ -1,6 +1,7 @@
 from sqlalchemy import Column, String, ForeignKey, Integer, Numeric, Date, DateTime, Text, Enum, Computed
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import relationship
+from sqlalchemy.sql import func
 import uuid
 from app.database import Base
 
@@ -68,6 +69,7 @@ class Ata(Base):
     data_publicacao = Column(Date)
     vigencia_meses = Column(Integer, nullable=False, default=12)
     valor_total_global = Column(Numeric(15, 2))
+    status = Column(String(20), nullable=False, default="ATIVA")  # ATIVA | INATIVA | CANCELADA
 
     # Relationships
     orgao_gerenciador = relationship("Orgao", back_populates="atas")
@@ -75,6 +77,7 @@ class Ata(Base):
     items = relationship("ItemAta", back_populates="ata")
     regras_carona = relationship("RegraLimiteCarona", back_populates="ata", cascade="all, delete-orphan")
     pedidos = relationship("Pedido", back_populates="ata")
+    audit_logs = relationship("AtaAuditLog", back_populates="ata", cascade="all, delete-orphan")
 
 
 # Model: Grupo Lote
@@ -192,3 +195,23 @@ class VwSaldoItemAta(Base):
     quantidade_consumida_caronas = Column(Numeric(15, 4))
     quantidade_consumida = Column(Numeric(15, 4))
     quantidade_saldo_disponivel = Column(Numeric(15, 4))
+
+
+# Model: Log de Auditoria da ATA
+class AtaAuditLog(Base):
+    __tablename__ = "ata_audit_log"
+
+    id             = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    ata_id         = Column(UUID(as_uuid=True), ForeignKey("ata.id", ondelete="CASCADE"), nullable=False)
+    usuario_id     = Column(UUID(as_uuid=True), ForeignKey("usuario.id", ondelete="SET NULL"), nullable=True)
+    acao           = Column(String(50), nullable=False)   # EDICAO_METADADOS | INATIVACAO | CANCELAMENTO | REATIVACAO
+    campo_alterado = Column(String(100), nullable=True)
+    valor_anterior = Column(Text, nullable=True)
+    valor_novo     = Column(Text, nullable=True)
+    justificativa  = Column(Text, nullable=True)
+    criado_em      = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+    # Relationships
+    ata     = relationship("Ata", back_populates="audit_logs")
+    usuario = relationship("Usuario")
+
