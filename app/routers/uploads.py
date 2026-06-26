@@ -99,3 +99,55 @@ async def upload_image(
         "content_type": file.content_type,
         "size_bytes": len(contents),
     }
+
+
+# Adicionar importações necessárias para o parse_pdf
+from sqlalchemy.orm import Session
+from app.database import get_db
+from app.services.pdf_parser import parse_ata_pdf
+
+@router.post(
+    "/parse-pdf",
+    summary="Analisar PDF de ATA e extrair informações estruturadas",
+    status_code=status.HTTP_200_OK,
+)
+async def parse_pdf(
+    file: UploadFile = File(..., description="Arquivo PDF da ATA para análise"),
+    db: Session = Depends(get_db),
+    current_user: models.Usuario = Depends(auth.get_current_user),
+):
+    """
+    Recebe um arquivo PDF de ATA de Registro de Preços, extrai o texto,
+    realiza a análise via expressões regulares para coletar metadados,
+    lotes e itens, e tenta associar fornecedores cadastrados na base pelo CNPJ/nome.
+
+    Papéis permitidos: ADMIN_GERENCIADOR.
+    """
+    user_role = (
+        current_user.papel.value
+        if hasattr(current_user.papel, "value")
+        else current_user.papel
+    )
+
+    if user_role != "ADMIN_GERENCIADOR":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Apenas administradores gerenciadores podem analisar PDFs de ATAs.",
+        )
+
+    if file.content_type != "application/pdf":
+        raise HTTPException(
+            status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
+            detail=f"Tipo de arquivo não suportado: '{file.content_type}'. Use apenas arquivos PDF.",
+        )
+
+    try:
+        contents = await file.read()
+        parsed_data = parse_ata_pdf(contents, db)
+        return parsed_data
+    except Exception as e:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Erro ao processar o PDF da ATA: {str(e)}",
+        )
+
