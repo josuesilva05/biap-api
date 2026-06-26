@@ -48,6 +48,16 @@ class FornecedorCreate(FornecedorBase):
     pass
 
 
+class FornecedorUpdate(BaseModel):
+    cnpj: Optional[str] = None
+    razao_social: Optional[str] = None
+    endereco: Optional[str] = None
+    nome_representante: Optional[str] = None
+    cpf_representante: Optional[str] = None
+    telefone: Optional[str] = None
+    email: Optional[str] = None
+
+
 class FornecedorResponse(FornecedorBase):
     id: UUID
     model_config = ConfigDict(from_attributes=True)
@@ -63,6 +73,13 @@ class OrgaoBase(BaseModel):
 
 class OrgaoCreate(OrgaoBase):
     pass
+
+
+class OrgaoUpdate(BaseModel):
+    cnpj: Optional[str] = None
+    nome: Optional[str] = None
+    tipo: Optional[TipoOrgao] = None
+    endereco: Optional[str] = None
 
 
 class OrgaoResponse(OrgaoBase):
